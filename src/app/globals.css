@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+:root {
+  --background: #0d1511;
+  --foreground: #f3ebdc;
+  --cream: #f3ebdc;
+  --muted: #a9b6ab;
+  --gold: #d4af6a;
+  --line: rgba(212, 175, 106, 0.22);
+  --panel: #14201a;
+  --font-sans: "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif;
+  --font-display: Georgia, "Times New Roman", serif;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-sans);
+}
+
+body {
+  background:
+    linear-gradient(160deg, rgba(18, 32, 24, 0.92), rgba(8, 12, 10, 0.96)),
+    repeating-linear-gradient(
+      -18deg,
+      rgba(255, 255, 255, 0.015) 0px,
+      rgba(255, 255, 255, 0.015) 1px,
+      transparent 1px,
+      transparent 10px
+    ),
+    #0d1511;
+  color: var(--foreground);
+  min-height: 100%;
+  font-family: var(--font-sans);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(212, 175, 106, 0.35);
+}
