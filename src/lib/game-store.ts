@@ -17,6 +17,7 @@ const STORE_FILE = path.join(os.tmpdir(), "chess-rooms-v1.json");
 
 type StoreHolder = {
   rooms: Map<string, RoomState>;
+  closedAt: Map<string, number>;
   lastLoadedMtime: number;
 };
 
@@ -63,8 +64,12 @@ function getHolder(): StoreHolder {
   if (!g.__chessRoomsHolder) {
     g.__chessRoomsHolder = {
       rooms: new Map<string, RoomState>(),
+      closedAt: new Map<string, number>(),
       lastLoadedMtime: 0,
     };
+  }
+  if (!g.__chessRoomsHolder.closedAt) {
+    g.__chessRoomsHolder.closedAt = new Map<string, number>();
   }
   return g.__chessRoomsHolder;
 }
@@ -247,6 +252,10 @@ export async function restoreRoomIfNewer(
   const key = normalizeKey(candidate.code);
   if (expectedCode && normalizeKey(expectedCode) !== key) {
     return null;
+  }
+  const closedCreatedAt = getHolder().closedAt.get(key);
+  if (closedCreatedAt && candidate.createdAt <= closedCreatedAt) {
+    throw new Error("ROOM_CLOSED");
   }
   const existing = await readRoom(key);
   if (!existing || candidate.version > existing.version) {
@@ -482,21 +491,10 @@ export async function resetRoom(
 
 export async function leaveRoom(
   rawCode: string,
-  playerId: string,
+  _playerId: string,
 ): Promise<void> {
   const key = normalizeKey(rawCode);
   const room = await readRoom(key);
-  if (!room) return;
-
-  const next: RoomState = { ...room };
-  if (next.whitePlayerId === playerId) next.whitePlayerId = null;
-  if (next.blackPlayerId === playerId) next.blackPlayerId = null;
-
-  if (!next.whitePlayerId && !next.blackPlayerId) {
-    await deleteRoom(key);
-  } else {
-    next.updatedAt = Date.now();
-    next.version += 1;
-    await writeRoom(key, next);
-  }
+  getHolder().closedAt.set(key, room ? room.createdAt : Date.now());
+  await deleteRoom(key);
 }

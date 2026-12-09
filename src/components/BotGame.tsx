@@ -11,6 +11,7 @@ import {
   saveBotSession,
 } from "@/lib/client-session";
 import { InteractiveBoard } from "./InteractiveBoard";
+import { GameOverModal } from "./GameOverModal";
 
 type Props = {
   initialLevel: BotLevel;
@@ -66,6 +67,7 @@ export function BotGame({
   );
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [resigned, setResigned] = useState(false);
+  const [dismissedModal, setDismissedModal] = useState(false);
   const [botThinking, setBotThinking] = useState(false);
 
   const timerRef = useRef<number | null>(null);
@@ -91,6 +93,18 @@ export function BotGame({
   const turn = chess.turn();
   const inCheck = chess.inCheck();
   const botColor: PlayerColor = playerColor === "w" ? "b" : "w";
+
+  const isFinished =
+    status === "checkmate" ||
+    status === "stalemate" ||
+    status === "draw" ||
+    status === "resign";
+
+  useEffect(() => {
+    if (!isFinished) {
+      setDismissedModal(false);
+    }
+  }, [isFinished]);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -162,6 +176,7 @@ export function BotGame({
     setLastMove(prev.lastMove);
     setMoveHistory(prev.moveHistory);
     setResigned(false);
+    setDismissedModal(false);
   }
 
   function handleReset(newColor?: PlayerColor, newLevel?: BotLevel) {
@@ -173,6 +188,7 @@ export function BotGame({
     setMoveHistory([]);
     setSnapshots([]);
     setResigned(false);
+    setDismissedModal(false);
     setBotThinking(false);
   }
 
@@ -213,29 +229,37 @@ export function BotGame({
   const canMove = status === "playing" && turn === playerColor && !botThinking;
 
   return (
-    <div className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 py-8 lg:flex-row lg:items-start lg:gap-10 lg:py-12">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_20%_20%,rgba(212,175,106,0.12),transparent_40%),radial-gradient(circle_at_80%_0%,rgba(46,90,60,0.35),transparent_45%)]" />
-
+    <div className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 py-8 lg:flex-row lg:items-start lg:gap-10 lg:py-10">
       <section className="mx-auto w-full max-w-[min(92vw,640px)] flex-shrink-0">
-        <div className="mb-4 flex items-end justify-between gap-3">
-          <div>
-            <h1 className="font-[family-name:var(--font-display)] text-3xl text-[var(--gold)] sm:text-4xl">
-              شطرنج
-            </h1>
-            <p className="mt-1 text-sm text-[var(--muted)]">
-              آفلاین مقابل بات ({levelInfo.name}) — رنگ شما:{" "}
-              {colorLabel(playerColor)}
-            </p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--panel)] px-5 py-3.5 backdrop-blur-md">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line-strong)] bg-[rgba(223,192,125,0.1)] text-xl">
+              {playerColor === "b" ? "♚" : "♔"}
+            </span>
+            <div>
+              <h1 className="text-xl font-extrabold text-[var(--gold)]">
+                شطرنج با بات ({levelInfo.name})
+              </h1>
+              <p className="text-xs text-[var(--muted)]">
+                رنگ شما: {colorLabel(playerColor)}
+              </p>
+            </div>
           </div>
-          <p
-            className={`text-sm sm:text-base ${
+
+          <div
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium ${
               inCheck && status === "playing"
-                ? "text-[#f0b4b4]"
-                : "text-[var(--cream)]"
+                ? "border-[rgba(232,160,160,0.45)] bg-[rgba(220,58,58,0.16)] text-[#f7baba]"
+                : canMove
+                  ? "border-[var(--gold)] bg-[rgba(223,192,125,0.14)] text-[var(--gold)]"
+                  : "border-[var(--line)] bg-[rgba(0,0,0,0.25)] text-[var(--cream)]"
             }`}
           >
-            {statusText}
-          </p>
+            {canMove ? (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--gold)]" />
+            ) : null}
+            <span>{statusText}</span>
+          </div>
         </div>
 
         <InteractiveBoard
@@ -254,9 +278,9 @@ export function BotGame({
         </p>
       </section>
 
-      <aside className="w-full flex-1 border border-[var(--line)] bg-[rgba(18,28,22,0.72)] p-5 backdrop-blur-sm lg:sticky lg:top-8 lg:max-w-sm">
-        <h2 className="font-[family-name:var(--font-display)] text-xl text-[var(--gold)]">
-          بازی مقابل بات
+      <aside className="w-full flex-1 rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.35)] backdrop-blur-md lg:sticky lg:top-8 lg:max-w-sm">
+        <h2 className="text-lg font-bold text-[var(--gold)]">
+          تنظیمات بازی با بات
         </h2>
 
         <div className="mt-4">
@@ -267,10 +291,10 @@ export function BotGame({
                 key={item.level}
                 type="button"
                 onClick={() => setLevel(item.level)}
-                className={`border px-2 py-1.5 text-xs transition ${
+                className={`rounded-lg border px-2 py-2 text-xs font-medium transition ${
                   level === item.level
-                    ? "border-[var(--gold)] bg-[rgba(212,175,106,0.16)] text-[var(--gold)]"
-                    : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--gold)] hover:text-[var(--cream)]"
+                    ? "border-[var(--gold)] bg-[rgba(223,192,125,0.16)] text-[var(--gold)]"
+                    : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--cream)]"
                 }`}
               >
                 {item.name}
@@ -279,27 +303,20 @@ export function BotGame({
           </div>
         </div>
 
-        <dl className="mt-4 space-y-3 text-sm">
-          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
-            <dt className="text-[var(--muted)]">وضعیت</dt>
-            <dd>{statusText}</dd>
-          </div>
-          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
-            <dt className="text-[var(--muted)]">رنگ شما</dt>
-            <dd>{colorLabel(playerColor)}</dd>
-          </div>
-        </dl>
-
         <div className="mt-5">
-          <h3 className="mb-2 text-sm text-[var(--muted)]">تاریخچه حرکات</h3>
-          <div className="max-h-56 overflow-y-auto border border-[var(--line)] bg-[rgba(0,0,0,0.2)] p-3 font-mono text-sm leading-7">
+          <h3 className="mb-2 text-xs font-medium text-[var(--muted)]">
+            تاریخچه حرکات
+          </h3>
+          <div className="max-h-56 overflow-y-auto rounded-xl border border-[var(--line)] bg-[rgba(0,0,0,0.25)] p-3 font-mono text-sm leading-7">
             {pairs.length === 0 ? (
-              <p className="text-[var(--muted)]">هنوز حرکتی ثبت نشده است.</p>
+              <p className="font-sans text-xs text-[var(--muted)]">
+                هنوز حرکتی ثبت نشده است.
+              </p>
             ) : (
               pairs.map((pair) => (
                 <div
                   key={pair.n}
-                  className="grid grid-cols-[2rem_1fr_1fr] gap-2"
+                  className="grid grid-cols-[2rem_1fr_1fr] gap-2 rounded px-1.5 odd:bg-[rgba(255,255,255,0.02)]"
                 >
                   <span className="text-[var(--muted)]">{pair.n}.</span>
                   <span>{pair.white}</span>
@@ -315,7 +332,7 @@ export function BotGame({
             type="button"
             disabled={snapshots.length === 0 || botThinking}
             onClick={handleUndo}
-            className="border border-[var(--line)] px-4 py-2 text-sm transition hover:border-[var(--gold)] disabled:opacity-40"
+            className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium transition hover:border-[var(--gold)] disabled:opacity-40"
           >
             برگشت حرکت قبلی
           </button>
@@ -324,7 +341,7 @@ export function BotGame({
             <button
               type="button"
               onClick={() => setResigned(true)}
-              className="border border-[var(--line)] px-4 py-2 text-sm transition hover:border-[#e8a0a0] hover:text-[#e8a0a0]"
+              className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium transition hover:border-[#e8a0a0] hover:text-[#f2b6b6]"
             >
               تسلیم
             </button>
@@ -333,7 +350,7 @@ export function BotGame({
           <button
             type="button"
             onClick={() => handleReset()}
-            className="bg-[var(--gold)] px-4 py-2.5 text-sm font-medium text-[#1a1408] transition hover:bg-[#e4c27a]"
+            className="rounded-xl bg-[var(--gold)] px-4 py-2.5 text-sm font-bold text-[#181206] transition hover:bg-[var(--gold-strong)]"
           >
             شروع مجدد
           </button>
@@ -341,7 +358,7 @@ export function BotGame({
           <button
             type="button"
             onClick={() => handleReset(playerColor === "w" ? "b" : "w")}
-            className="border border-[var(--line)] px-4 py-2 text-sm text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
+            className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
           >
             تغییر رنگ ({playerColor === "w" ? "بازی با سیاه" : "بازی با سفید"})
           </button>
@@ -349,12 +366,25 @@ export function BotGame({
           <button
             type="button"
             onClick={handleExit}
-            className="border border-[var(--line)] px-4 py-2 text-sm text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
+            className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
           >
             بازگشت به منوی اصلی
           </button>
         </div>
       </aside>
+
+      {isFinished && !dismissedModal ? (
+        <GameOverModal
+          status={status}
+          winner={winner}
+          yourColor={playerColor}
+          moveCount={moveHistory.length}
+          mode="bot"
+          onPlayAgain={() => handleReset()}
+          onDismiss={() => setDismissedModal(true)}
+          onExit={handleExit}
+        />
+      ) : null}
     </div>
   );
 }

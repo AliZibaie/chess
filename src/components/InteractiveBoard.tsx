@@ -212,7 +212,7 @@ export function InteractiveBoard({
     <>
       <div
         dir="ltr"
-        className="overflow-hidden border border-[var(--line)] bg-[rgba(10,16,12,0.65)] p-2 shadow-[0_30px_80px_rgba(0,0,0,0.4)] sm:p-3"
+        className="overflow-hidden rounded-2xl border border-[var(--line-strong)] bg-[rgba(10,16,12,0.75)] p-2.5 shadow-[0_30px_90px_rgba(0,0,0,0.48)] sm:p-3.5"
       >
         <Chessboard
           options={{

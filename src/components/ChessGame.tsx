@@ -6,6 +6,7 @@ import type { PublicGameState } from "@/lib/types";
 import { colorLabel, getStatusText } from "@/lib/status-text";
 import { clearOnlineSession, saveOnlineSession } from "@/lib/client-session";
 import { InteractiveBoard } from "./InteractiveBoard";
+import { GameOverModal } from "./GameOverModal";
 
 type Props = {
   initialGame: PublicGameState;
@@ -23,11 +24,25 @@ export function ChessGame({
   const [game, setGame] = useState<PublicGameState>(initialGame);
   const [error, setError] = useState("");
   const [reconnecting, setReconnecting] = useState(false);
+  const [roomClosed, setRoomClosed] = useState(false);
+  const [dismissedModal, setDismissedModal] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
   const stateTokenRef = useRef<string>(initialStateToken);
   const inFlightRef = useRef<boolean>(false);
+
+  const isFinished =
+    game.status === "checkmate" ||
+    game.status === "stalemate" ||
+    game.status === "draw" ||
+    game.status === "resign";
+
+  useEffect(() => {
+    if (!isFinished) {
+      setDismissedModal(false);
+    }
+  }, [isFinished]);
 
   const authHeaders = useCallback((): Record<string, string> => {
     const headers: Record<string, string> = {
@@ -58,7 +73,7 @@ export function ChessGame({
   );
 
   const sync = useCallback(async () => {
-    if (inFlightRef.current) return;
+    if (inFlightRef.current || roomClosed) return;
     inFlightRef.current = true;
     try {
       const response = await fetch("/api/game", {
@@ -69,6 +84,12 @@ export function ChessGame({
           stateToken: stateTokenRef.current,
         }),
       });
+      if (response.status === 410) {
+        clearOnlineSession();
+        setRoomClosed(true);
+        setReconnecting(false);
+        return;
+      }
       if (!response.ok) {
         setReconnecting(true);
         return;
@@ -86,14 +107,15 @@ export function ChessGame({
     } finally {
       inFlightRef.current = false;
     }
-  }, [authHeaders, applyServerUpdate]);
+  }, [authHeaders, applyServerUpdate, roomClosed]);
 
   useEffect(() => {
+    if (roomClosed) return;
     const id = window.setInterval(() => {
       void sync();
     }, 1000);
     return () => window.clearInterval(id);
-  }, [sync]);
+  }, [sync, roomClosed]);
 
   async function postAction(payload: Record<string, unknown>) {
     setBusy(true);
@@ -107,6 +129,11 @@ export function ChessGame({
           stateToken: stateTokenRef.current,
         }),
       });
+      if (response.status === 410) {
+        clearOnlineSession();
+        setRoomClosed(true);
+        return null;
+      }
       const data = (await response.json()) as {
         error?: string;
         game?: PublicGameState;
@@ -181,10 +208,13 @@ export function ChessGame({
     }
   }
 
-  const statusText = getStatusText(game);
+  const statusText = roomClosed
+    ? "حریف از اتاق خارج شد و بازی بسته شد."
+    : getStatusText(game);
   const orientation = game.yourColor === "b" ? "black" : "white";
   const canMove =
     !busy &&
+    !roomClosed &&
     game.playersReady &&
     game.status === "playing" &&
     game.yourColor === game.turn;
@@ -199,28 +229,39 @@ export function ChessGame({
   }
 
   return (
-    <div className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 py-8 lg:flex-row lg:items-start lg:gap-10 lg:py-12">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(circle_at_20%_20%,rgba(212,175,106,0.12),transparent_40%),radial-gradient(circle_at_80%_0%,rgba(46,90,60,0.35),transparent_45%)]" />
-
+    <div className="relative mx-auto flex w-full max-w-6xl flex-1 flex-col gap-8 px-4 py-8 lg:flex-row lg:items-start lg:gap-10 lg:py-10">
       <section className="mx-auto w-full max-w-[min(92vw,640px)] flex-shrink-0">
-        <div className="mb-4 flex items-end justify-between gap-3">
-          <div>
-            <h1 className="font-[family-name:var(--font-display)] text-3xl text-[var(--gold)] sm:text-4xl">
-              شطرنج
-            </h1>
-            <p className="mt-1 text-sm text-[var(--muted)]">
-              آنلاین — رنگ شما: {colorLabel(game.yourColor)}
-            </p>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--line)] bg-[var(--panel)] px-5 py-3.5 backdrop-blur-md">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--line-strong)] bg-[rgba(223,192,125,0.1)] text-xl">
+              {game.yourColor === "b" ? "♚" : "♔"}
+            </span>
+            <div>
+              <h1 className="text-xl font-extrabold text-[var(--gold)]">
+                شطرنج آنلاین
+              </h1>
+              <p className="text-xs text-[var(--muted)]">
+                رنگ شما: {colorLabel(game.yourColor)}
+              </p>
+            </div>
           </div>
-          <p
-            className={`text-sm sm:text-base ${
-              game.inCheck && game.status === "playing"
-                ? "text-[#f0b4b4]"
-                : "text-[var(--cream)]"
+
+          <div
+            className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+              roomClosed
+                ? "border-[rgba(232,160,160,0.4)] bg-[rgba(232,160,160,0.12)] text-[#f2b6b6]"
+                : game.inCheck && game.status === "playing"
+                  ? "border-[rgba(232,160,160,0.45)] bg-[rgba(220,58,58,0.16)] text-[#f7baba]"
+                  : canMove
+                    ? "border-[var(--gold)] bg-[rgba(223,192,125,0.14)] text-[var(--gold)]"
+                    : "border-[var(--line)] bg-[rgba(0,0,0,0.25)] text-[var(--cream)]"
             }`}
           >
-            {statusText}
-          </p>
+            {canMove ? (
+              <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--gold)]" />
+            ) : null}
+            <span>{statusText}</span>
+          </div>
         </div>
 
         <InteractiveBoard
@@ -234,7 +275,7 @@ export function ChessGame({
         />
 
         {error ? (
-          <p className="mt-3 text-sm text-[#e8a0a0]" role="alert">
+          <p className="mt-3 text-sm text-[#f2b6b6]" role="alert">
             {error}
           </p>
         ) : reconnecting ? (
@@ -249,13 +290,13 @@ export function ChessGame({
         )}
       </section>
 
-      <aside className="w-full flex-1 border border-[var(--line)] bg-[rgba(18,28,22,0.72)] p-5 backdrop-blur-sm lg:sticky lg:top-8 lg:max-w-sm">
+      <aside className="w-full flex-1 rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-5 shadow-[0_24px_70px_rgba(0,0,0,0.35)] backdrop-blur-md lg:sticky lg:top-8 lg:max-w-sm">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
           <div>
             <p className="text-xs text-[var(--muted)]">رمز اتاق</p>
             <p
               dir="ltr"
-              className="mt-0.5 font-mono text-lg tracking-wider text-[var(--gold)]"
+              className="mt-0.5 font-mono text-lg font-bold tracking-wider text-[var(--gold)]"
             >
               {game.code}
             </p>
@@ -263,37 +304,41 @@ export function ChessGame({
           <button
             type="button"
             onClick={() => void handleCopyCode()}
-            className="border border-[var(--line)] px-3 py-1.5 text-xs text-[var(--cream)] transition hover:border-[var(--gold)]"
+            className="rounded-lg border border-[var(--line)] bg-[rgba(255,255,255,0.03)] px-3 py-1.5 text-xs font-medium text-[var(--cream)] transition hover:border-[var(--gold)]"
           >
-            {copied ? "کپی شد" : "کپی رمز"}
+            {copied ? "کپی شد ✓" : "کپی رمز"}
           </button>
         </div>
 
-        <dl className="mt-4 space-y-3 text-sm">
-          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
-            <dt className="text-[var(--muted)]">وضعیت</dt>
-            <dd>{statusText}</dd>
-          </div>
-          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+        <dl className="mt-4 space-y-2.5 text-sm">
+          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2.5">
             <dt className="text-[var(--muted)]">بازیکن سفید</dt>
-            <dd>{game.whitePlayerId ? "حاضر" : "در انتظار..."}</dd>
+            <dd className="font-medium">
+              {game.whitePlayerId ? "حاضر ●" : "در انتظار..."}
+            </dd>
           </div>
-          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
+          <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2.5">
             <dt className="text-[var(--muted)]">بازیکن سیاه</dt>
-            <dd>{game.blackPlayerId ? "حاضر" : "در انتظار..."}</dd>
+            <dd className="font-medium">
+              {game.blackPlayerId ? "حاضر ●" : "در انتظار..."}
+            </dd>
           </div>
         </dl>
 
         <div className="mt-5">
-          <h3 className="mb-2 text-sm text-[var(--muted)]">تاریخچه حرکات</h3>
-          <div className="max-h-56 overflow-y-auto border border-[var(--line)] bg-[rgba(0,0,0,0.2)] p-3 font-mono text-sm leading-7">
+          <h3 className="mb-2 text-xs font-medium text-[var(--muted)]">
+            تاریخچه حرکات
+          </h3>
+          <div className="max-h-56 overflow-y-auto rounded-xl border border-[var(--line)] bg-[rgba(0,0,0,0.25)] p-3 font-mono text-sm leading-7">
             {pairs.length === 0 ? (
-              <p className="text-[var(--muted)]">هنوز حرکتی ثبت نشده است.</p>
+              <p className="font-sans text-xs text-[var(--muted)]">
+                هنوز حرکتی ثبت نشده است.
+              </p>
             ) : (
               pairs.map((pair) => (
                 <div
                   key={pair.n}
-                  className="grid grid-cols-[2rem_1fr_1fr] gap-2"
+                  className="grid grid-cols-[2rem_1fr_1fr] gap-2 rounded px-1.5 odd:bg-[rgba(255,255,255,0.02)]"
                 >
                   <span className="text-[var(--muted)]">{pair.n}.</span>
                   <span>{pair.white}</span>
@@ -305,23 +350,23 @@ export function ChessGame({
         </div>
 
         <div className="mt-5 flex flex-col gap-2.5">
-          {game.yourColor && game.status === "playing" ? (
+          {!roomClosed && game.yourColor && game.status === "playing" ? (
             <button
               type="button"
               disabled={busy}
               onClick={() => void postAction({ action: "resign" })}
-              className="border border-[var(--line)] px-4 py-2 text-sm transition hover:border-[#e8a0a0] hover:text-[#e8a0a0] disabled:opacity-50"
+              className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium transition hover:border-[#e8a0a0] hover:text-[#f2b6b6] disabled:opacity-50"
             >
               تسلیم
             </button>
           ) : null}
 
-          {game.yourColor ? (
+          {!roomClosed && game.yourColor ? (
             <button
               type="button"
               disabled={busy}
               onClick={() => void postAction({ action: "reset" })}
-              className="bg-[var(--gold)] px-4 py-2.5 text-sm font-medium text-[#1a1408] transition hover:bg-[#e4c27a] disabled:opacity-50"
+              className="rounded-xl bg-[var(--gold)] px-4 py-2.5 text-sm font-bold text-[#181206] transition hover:bg-[var(--gold-strong)] disabled:opacity-50"
             >
               شروع مجدد
             </button>
@@ -330,17 +375,33 @@ export function ChessGame({
           <button
             type="button"
             onClick={() => void handleLeave()}
-            className="border border-[var(--line)] px-4 py-2 text-sm text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
+            className="rounded-xl border border-[var(--line)] px-4 py-2.5 text-sm font-medium text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
           >
-            خروج از اتاق
+            {roomClosed ? "بازگشت به منو" : "خروج از اتاق و حذف بازی"}
           </button>
         </div>
 
         <p className="mt-5 text-xs leading-6 text-[var(--muted)]">
-          رمز اتاق را برای حریف بفرستید تا در بخش «ورود به اتاق» آن را وارد کند
-          و بازی شروع شود.
+          با خروج هر یک از دو نفر، اطلاعات این اتاق پاک شده و رمز دوباره آزاد
+          می‌شود.
         </p>
       </aside>
+
+      {isFinished && !dismissedModal && !roomClosed ? (
+        <GameOverModal
+          status={game.status}
+          winner={game.winner}
+          yourColor={game.yourColor}
+          moveCount={game.moveHistory.length}
+          mode="online"
+          onPlayAgain={() => {
+            setDismissedModal(false);
+            void postAction({ action: "reset" });
+          }}
+          onDismiss={() => setDismissedModal(true)}
+          onExit={() => void handleLeave()}
+        />
+      ) : null}
     </div>
   );
 }

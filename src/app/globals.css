@@ -1,15 +1,17 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0d1511;
-  --foreground: #f3ebdc;
-  --cream: #f3ebdc;
-  --muted: #a9b6ab;
-  --gold: #d4af6a;
-  --line: rgba(212, 175, 106, 0.22);
-  --panel: #14201a;
-  --font-sans: "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif;
-  --font-display: Georgia, "Times New Roman", serif;
+  --background: #09100c;
+  --foreground: #f5efe2;
+  --cream: #f5efe2;
+  --muted: #9fb0a3;
+  --gold: #dfc07d;
+  --gold-strong: #e9cf92;
+  --line: rgba(223, 192, 125, 0.2);
+  --line-strong: rgba(223, 192, 125, 0.42);
+  --panel: rgba(16, 26, 20, 0.84);
+  --font-sans: "Vazirmatn", "Segoe UI", Tahoma, sans-serif;
+  --font-display: "Vazirmatn", Georgia, serif;
 }
 
 @theme inline {
@@ -20,28 +22,43 @@
 
 body {
   background:
-    linear-gradient(160deg, rgba(18, 32, 24, 0.92), rgba(8, 12, 10, 0.96)),
-    repeating-linear-gradient(
-      -18deg,
-      rgba(255, 255, 255, 0.015) 0px,
-      rgba(255, 255, 255, 0.015) 1px,
-      transparent 1px,
-      transparent 10px
-    ),
-    #0d1511;
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(223, 192, 125, 0.14), transparent 65%),
+    radial-gradient(ellipse 60% 50% at 85% 90%, rgba(34, 82, 54, 0.38), transparent 65%),
+    linear-gradient(165deg, #0f1b14 0%, #080d0a 100%);
   color: var(--foreground);
   min-height: 100%;
   font-family: var(--font-sans);
+  font-feature-settings: "ss01";
 }
 
 * {
   box-sizing: border-box;
 }
 
+@keyframes modalPop {
+  0% {
+    opacity: 0;
+    transform: scale(0.92) translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-pop {
+  animation: modalPop 260ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
 ::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.15);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(212, 175, 106, 0.35);
+  background: rgba(223, 192, 125, 0.32);
+  border-radius: 999px;
 }

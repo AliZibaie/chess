@@ -57,6 +57,10 @@ function mapError(error: unknown) {
       status: 404,
       error: "اتاقی با این رمز پیدا نشد.",
     },
+    ROOM_CLOSED: {
+      status: 410,
+      error: "این اتاق بسته شده است.",
+    },
     ROOM_FULL: {
       status: 409,
       error: "ظرفیت این اتاق تکمیل است.",

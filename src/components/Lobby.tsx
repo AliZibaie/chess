@@ -77,39 +77,45 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
 
   return (
     <div className="relative flex min-h-full flex-1 items-center justify-center px-4 py-12">
-      <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_top,_rgba(212,175,106,0.16),_transparent_55%),radial-gradient(ellipse_at_bottom,_rgba(20,60,40,0.55),_transparent_60%)]" />
-
       <div className="w-full max-w-4xl">
         <header className="mb-10 text-center">
-          <h1 className="font-[family-name:var(--font-display)] text-5xl tracking-[0.06em] text-[var(--gold)] sm:text-6xl">
-            شطرنج
+          <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--line-strong)] bg-[rgba(223,192,125,0.1)] text-3xl shadow-[0_12px_40px_rgba(223,192,125,0.15)]">
+            ♔
+          </div>
+          <h1 className="text-4xl font-extrabold tracking-tight text-[var(--gold)] sm:text-5xl">
+            شطرنج کلاسیک
           </h1>
           <p className="mt-3 text-sm text-[var(--muted)] sm:text-base">
-            شطرنج کلاسیک با قواعد کامل — آنلاین با دوستان یا آفلاین مقابل بات
+            بازی دونفره آنلاین با رمز اختصاصی یا رقابت آفلاین با هوش مصنوعی
           </p>
         </header>
 
         <div className="grid gap-6 md:grid-cols-2">
-          <section className="flex flex-col justify-between border border-[var(--line)] bg-[rgba(18,28,22,0.78)] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.35)] backdrop-blur-md">
+          <section className="flex flex-col justify-between rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.4)] backdrop-blur-md">
             <div>
-              <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--gold)]">
-                بازی آنلاین دونفره
-              </h2>
-              <p className="mt-1.5 text-xs leading-6 text-[var(--muted)]">
-                یک رمز دلخواه بسازید و به حریف بدهید، یا رمز اتاقی که ساخته شده
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-[var(--gold)]">
+                  بازی آنلاین دونفره
+                </h2>
+                <span className="rounded-full border border-[var(--line)] bg-[rgba(223,192,125,0.08)] px-2.5 py-0.5 text-[11px] text-[var(--gold)]">
+                  چنداتاقی
+                </span>
+              </div>
+              <p className="mt-2 text-xs leading-6 text-[var(--muted)]">
+                یک رمز دلخواه بسازید و برای حریف بفرستید، یا رمز اتاق ساخته‌شده
                 را وارد کنید.
               </p>
 
-              <div className="mt-5 grid grid-cols-2 border border-[var(--line)]">
+              <div className="mt-5 grid grid-cols-2 rounded-xl border border-[var(--line)] bg-[rgba(0,0,0,0.22)] p-1">
                 <button
                   type="button"
                   onClick={() => {
                     setOnlineTab("create");
                     setError("");
                   }}
-                  className={`py-2.5 text-sm transition ${
+                  className={`rounded-lg py-2 text-sm font-medium transition ${
                     onlineTab === "create"
-                      ? "bg-[rgba(212,175,106,0.18)] text-[var(--gold)]"
+                      ? "bg-[rgba(223,192,125,0.18)] text-[var(--gold)] shadow-sm"
                       : "text-[var(--muted)] hover:text-[var(--cream)]"
                   }`}
                 >
@@ -121,9 +127,9 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
                     setOnlineTab("join");
                     setError("");
                   }}
-                  className={`py-2.5 text-sm transition ${
+                  className={`rounded-lg py-2 text-sm font-medium transition ${
                     onlineTab === "join"
-                      ? "bg-[rgba(212,175,106,0.18)] text-[var(--gold)]"
+                      ? "bg-[rgba(223,192,125,0.18)] text-[var(--gold)] shadow-sm"
                       : "text-[var(--muted)] hover:text-[var(--cream)]"
                   }`}
                 >
@@ -134,7 +140,7 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
               <form onSubmit={handleOnlineSubmit} className="mt-5">
                 <label
                   htmlFor="room-code"
-                  className="mb-2 block text-xs text-[var(--muted)]"
+                  className="mb-2 block text-xs font-medium text-[var(--muted)]"
                 >
                   {onlineTab === "create"
                     ? "رمز دلخواه برای اتاق جدید"
@@ -151,14 +157,17 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
                       ? "مثلاً: ali-reza-99"
                       : "رمز اتاق را وارد کنید"
                   }
-                  className="w-full border border-[var(--line)] bg-[rgba(8,14,11,0.85)] px-4 py-3 text-left font-mono text-[var(--cream)] outline-none transition focus:border-[var(--gold)]"
+                  className="w-full rounded-xl border border-[var(--line)] bg-[rgba(8,14,11,0.85)] px-4 py-3 text-left font-mono text-sm text-[var(--cream)] outline-none transition focus:border-[var(--gold)] focus:ring-2 focus:ring-[rgba(223,192,125,0.18)]"
                   required
                   minLength={2}
                   maxLength={40}
                 />
 
                 {error ? (
-                  <p className="mt-3 text-sm text-[#e8a0a0]" role="alert">
+                  <p
+                    className="mt-3 rounded-lg border border-[rgba(232,160,160,0.3)] bg-[rgba(232,160,160,0.08)] px-3 py-2 text-xs text-[#f2b6b6]"
+                    role="alert"
+                  >
                     {error}
                   </p>
                 ) : null}
@@ -166,7 +175,7 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
                 <button
                   type="submit"
                   disabled={loading}
-                  className="mt-5 w-full bg-[var(--gold)] px-4 py-3 text-sm font-medium text-[#1a1408] transition hover:bg-[#e4c27a] disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-5 w-full rounded-xl bg-[var(--gold)] px-4 py-3 text-sm font-bold text-[#181206] shadow-[0_8px_24px_rgba(223,192,125,0.2)] transition hover:bg-[var(--gold-strong)] disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {loading
                     ? "لطفاً صبر کنید..."
@@ -177,23 +186,29 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
               </form>
             </div>
 
-            <p className="mt-5 border-t border-[var(--line)] pt-3 text-xs text-[var(--muted)]">
-              اگر رمزی قبلاً انتخاب شده باشد، سیستم اخطار می‌دهد تا رمز دیگری
-              انتخاب کنید.
+            <p className="mt-5 border-t border-[var(--line)] pt-3 text-xs leading-6 text-[var(--muted)]">
+              با خروج هر یک از بازیکنان، اتاق و اطلاعات بازی پاک شده و رمز دوباره
+              آزاد می‌شود.
             </p>
           </section>
 
-          <section className="flex flex-col justify-between border border-[var(--line)] bg-[rgba(18,28,22,0.78)] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.35)] backdrop-blur-md">
+          <section className="flex flex-col justify-between rounded-2xl border border-[var(--line)] bg-[var(--panel)] p-6 shadow-[0_24px_70px_rgba(0,0,0,0.4)] backdrop-blur-md">
             <div>
-              <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--gold)]">
-                بازی آفلاین با بات
-              </h2>
-              <p className="mt-1.5 text-xs leading-6 text-[var(--muted)]">
-                بدون نیاز به حریف — سطح هوش مصنوعی و رنگ خود را انتخاب کنید.
+              <div className="flex items-center justify-between">
+                <h2 className="text-xl font-bold text-[var(--gold)]">
+                  بازی آفلاین با بات
+                </h2>
+                <span className="rounded-full border border-[var(--line)] bg-[rgba(223,192,125,0.08)] px-2.5 py-0.5 text-[11px] text-[var(--gold)]">
+                  ۴ سطح
+                </span>
+              </div>
+              <p className="mt-2 text-xs leading-6 text-[var(--muted)]">
+                بدون نیاز به حریف — سطح هوش مصنوعی و رنگ مهره‌های خود را انتخاب
+                کنید.
               </p>
 
               <div className="mt-5">
-                <p className="mb-2 text-xs text-[var(--muted)]">
+                <p className="mb-2 text-xs font-medium text-[var(--muted)]">
                   سطح دشواری بات
                 </p>
                 <div className="grid grid-cols-2 gap-2">
@@ -202,16 +217,16 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
                       key={item.level}
                       type="button"
                       onClick={() => setBotLevel(item.level)}
-                      className={`border p-2.5 text-right transition ${
+                      className={`rounded-xl border p-3 text-right transition ${
                         botLevel === item.level
-                          ? "border-[var(--gold)] bg-[rgba(212,175,106,0.14)]"
-                          : "border-[var(--line)] hover:border-[var(--gold)]"
+                          ? "border-[var(--gold)] bg-[rgba(223,192,125,0.14)] shadow-sm"
+                          : "border-[var(--line)] bg-[rgba(0,0,0,0.16)] hover:border-[var(--line-strong)]"
                       }`}
                     >
-                      <span className="block text-sm font-medium text-[var(--cream)]">
+                      <span className="block text-sm font-bold text-[var(--cream)]">
                         {item.name}
                       </span>
-                      <span className="mt-0.5 block text-[11px] text-[var(--muted)]">
+                      <span className="mt-0.5 block text-[11px] leading-5 text-[var(--muted)]">
                         {item.description}
                       </span>
                     </button>
@@ -220,23 +235,25 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
               </div>
 
               <div className="mt-4">
-                <p className="mb-2 text-xs text-[var(--muted)]">رنگ مهره‌ها</p>
+                <p className="mb-2 text-xs font-medium text-[var(--muted)]">
+                  رنگ مهره‌ها
+                </p>
                 <div className="grid grid-cols-3 gap-2">
                   {(
                     [
-                      { value: "w", label: "سفید" },
-                      { value: "b", label: "سیاه" },
-                      { value: "random", label: "تصادفی" },
+                      { value: "w", label: "♔ سفید" },
+                      { value: "b", label: "♚ سیاه" },
+                      { value: "random", label: "🎲 تصادفی" },
                     ] as const
                   ).map((item) => (
                     <button
                       key={item.value}
                       type="button"
                       onClick={() => setColorChoice(item.value)}
-                      className={`border py-2 text-sm transition ${
+                      className={`rounded-xl border py-2.5 text-sm font-medium transition ${
                         colorChoice === item.value
-                          ? "border-[var(--gold)] bg-[rgba(212,175,106,0.16)] text-[var(--gold)]"
-                          : "border-[var(--line)] text-[var(--muted)] hover:border-[var(--gold)] hover:text-[var(--cream)]"
+                          ? "border-[var(--gold)] bg-[rgba(223,192,125,0.16)] text-[var(--gold)]"
+                          : "border-[var(--line)] bg-[rgba(0,0,0,0.16)] text-[var(--muted)] hover:border-[var(--line-strong)] hover:text-[var(--cream)]"
                       }`}
                     >
                       {item.label}
@@ -249,7 +266,7 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
             <button
               type="button"
               onClick={handleStartOffline}
-              className="mt-6 w-full bg-[var(--gold)] px-4 py-3 text-sm font-medium text-[#1a1408] transition hover:bg-[#e4c27a]"
+              className="mt-6 w-full rounded-xl bg-[var(--gold)] px-4 py-3 text-sm font-bold text-[#181206] shadow-[0_8px_24px_rgba(223,192,125,0.2)] transition hover:bg-[var(--gold-strong)]"
             >
               شروع بازی مقابل بات
             </button>
