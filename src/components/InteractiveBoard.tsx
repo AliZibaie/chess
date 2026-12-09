@@ -210,7 +210,10 @@ export function InteractiveBoard({
 
   return (
     <>
-      <div className="overflow-hidden border border-[var(--line)] bg-[rgba(10,16,12,0.65)] p-2 shadow-[0_30px_80px_rgba(0,0,0,0.4)] sm:p-3">
+      <div
+        dir="ltr"
+        className="overflow-hidden border border-[var(--line)] bg-[rgba(10,16,12,0.65)] p-2 shadow-[0_30px_80px_rgba(0,0,0,0.4)] sm:p-3"
+      >
         <Chessboard
           options={{
             position: fen,
@@ -220,7 +223,7 @@ export function InteractiveBoard({
             onPieceDrag: handlePieceDrag,
             allowDragging: canMove,
             dragActivationDistance: 6,
-            animationDurationInMs: 160,
+            animationDurationInMs: 180,
             boardStyle: {
               borderRadius: "2px",
               boxShadow: "inset 0 0 0 1px rgba(212,175,106,0.2)",

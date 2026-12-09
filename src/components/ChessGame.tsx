@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Square } from "chess.js";
+import { Chess, Square } from "chess.js";
 import type { PublicGameState } from "@/lib/types";
 import { colorLabel, getStatusText } from "@/lib/status-text";
 import { clearOnlineSession, saveOnlineSession } from "@/lib/client-session";
@@ -132,7 +132,29 @@ export function ChessGame({
     to: Square,
     promotion?: "q" | "r" | "b" | "n",
   ) {
-    await postAction({ action: "move", from, to, promotion });
+    const previous = game;
+    const optimistic = new Chess(previous.fen);
+    const applied = optimistic.move({
+      from,
+      to,
+      promotion: promotion ?? "q",
+    });
+
+    if (applied) {
+      setGame({
+        ...previous,
+        fen: optimistic.fen(),
+        turn: optimistic.turn(),
+        inCheck: optimistic.inCheck(),
+        lastMove: { from: applied.from, to: applied.to, san: applied.san },
+        moveHistory: [...previous.moveHistory, applied.san],
+      });
+    }
+
+    const updated = await postAction({ action: "move", from, to, promotion });
+    if (!updated) {
+      setGame(previous);
+    }
   }
 
   async function handleLeave() {
