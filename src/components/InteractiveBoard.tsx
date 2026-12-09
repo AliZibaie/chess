@@ -181,6 +181,15 @@ export function InteractiveBoard({
     }
   }
 
+  function handlePieceDrag({ square }: { square: string | null }) {
+    if (!canMove || !playerColor || !square) return;
+    const sq = square as Square;
+    const piece = chess.get(sq);
+    if (piece && piece.color === playerColor && piece.color === chess.turn()) {
+      setSelectedSquare(sq);
+    }
+  }
+
   function handlePieceDrop({
     sourceSquare,
     targetSquare,
@@ -208,7 +217,9 @@ export function InteractiveBoard({
             boardOrientation: orientation,
             onPieceDrop: handlePieceDrop,
             onSquareClick: handleSquareClick,
+            onPieceDrag: handlePieceDrag,
             allowDragging: canMove,
+            dragActivationDistance: 6,
             animationDurationInMs: 160,
             boardStyle: {
               borderRadius: "2px",

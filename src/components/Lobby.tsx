@@ -3,10 +3,15 @@
 import { FormEvent, useState } from "react";
 import type { BotLevel, PlayerColor, PublicGameState } from "@/lib/types";
 import { BOT_LEVELS } from "@/lib/chess-bot";
+import { saveOnlineSession } from "@/lib/client-session";
 
 type Props = {
   onStartBot: (level: BotLevel, color: PlayerColor) => void;
-  onEnterRoom: (game: PublicGameState) => void;
+  onEnterRoom: (
+    game: PublicGameState,
+    sessionToken: string,
+    stateToken: string,
+  ) => void;
 };
 
 type OnlineTab = "create" | "join";
@@ -36,26 +41,33 @@ export function Lobby({ onStartBot, onEnterRoom }: Props) {
     setError("");
     setLoading(true);
 
-    const endpoint =
-      onlineTab === "create" ? "/api/rooms/create" : "/api/rooms/join";
-
     try {
-      const response = await fetch(endpoint, {
+      const response = await fetch("/api/game", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: roomCode }),
+        body: JSON.stringify({
+          action: onlineTab === "create" ? "create" : "join",
+          code: roomCode,
+        }),
       });
       const data = (await response.json()) as {
         error?: string;
         game?: PublicGameState;
+        sessionToken?: string;
+        stateToken?: string;
       };
 
-      if (!response.ok || !data.game) {
+      if (!response.ok || !data.game || !data.sessionToken) {
         setError(data.error || "عملیات ناموفق بود.");
         return;
       }
 
-      onEnterRoom(data.game);
+      const stateToken = data.stateToken ?? "";
+      saveOnlineSession({
+        sessionToken: data.sessionToken,
+        stateToken,
+      });
+      onEnterRoom(data.game, data.sessionToken, stateToken);
     } catch {
       setError("ارتباط با سرور برقرار نشد.");
     } finally {

@@ -2,6 +2,13 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { BotLevel, PlayerColor, PublicGameState } from "@/lib/types";
+import {
+  BotSessionData,
+  clearOnlineSession,
+  loadBotSession,
+  loadOnlineSession,
+  saveOnlineSession,
+} from "@/lib/client-session";
 import { Lobby } from "@/components/Lobby";
 import { ChessGame } from "@/components/ChessGame";
 import { BotGame } from "@/components/BotGame";
@@ -9,34 +16,81 @@ import { BotGame } from "@/components/BotGame";
 type Mode =
   | { kind: "loading" }
   | { kind: "lobby" }
-  | { kind: "online"; initialGame: PublicGameState | null }
-  | { kind: "bot"; level: BotLevel; color: PlayerColor };
+  | {
+      kind: "online";
+      initialGame: PublicGameState;
+      sessionToken: string;
+      stateToken: string;
+    }
+  | {
+      kind: "bot";
+      level: BotLevel;
+      color: PlayerColor;
+      restored?: BotSessionData | null;
+    };
 
 export default function Home() {
   const [mode, setMode] = useState<Mode>({ kind: "loading" });
 
-  const checkExistingRoom = useCallback(async () => {
-    try {
-      const response = await fetch("/api/rooms/session");
-      if (response.ok) {
-        const data = (await response.json()) as {
-          active?: boolean;
-          game?: PublicGameState;
-        };
-        if (data.active && data.game) {
-          setMode({ kind: "online", initialGame: data.game });
-          return;
+  const restoreSession = useCallback(async () => {
+    const savedOnline = loadOnlineSession();
+    if (savedOnline?.sessionToken) {
+      try {
+        const response = await fetch("/api/game", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${savedOnline.sessionToken}`,
+          },
+          body: JSON.stringify({
+            action: "sync",
+            stateToken: savedOnline.stateToken,
+          }),
+        });
+        if (response.ok) {
+          const data = (await response.json()) as {
+            game?: PublicGameState;
+            stateToken?: string;
+          };
+          if (data.game) {
+            const nextToken = data.stateToken ?? savedOnline.stateToken;
+            saveOnlineSession({
+              sessionToken: savedOnline.sessionToken,
+              stateToken: nextToken,
+            });
+            setMode({
+              kind: "online",
+              initialGame: data.game,
+              sessionToken: savedOnline.sessionToken,
+              stateToken: nextToken,
+            });
+            return;
+          }
+        } else if (response.status === 401) {
+          clearOnlineSession();
         }
+      } catch {
+        // fall through to lobby
       }
-    } catch {
-      // ignore network check failure and show lobby
     }
+
+    const savedBot = loadBotSession();
+    if (savedBot) {
+      setMode({
+        kind: "bot",
+        level: savedBot.level,
+        color: savedBot.playerColor,
+        restored: savedBot,
+      });
+      return;
+    }
+
     setMode({ kind: "lobby" });
   }, []);
 
   useEffect(() => {
-    void checkExistingRoom();
-  }, [checkExistingRoom]);
+    void restoreSession();
+  }, [restoreSession]);
 
   if (mode.kind === "loading") {
     return (
@@ -50,6 +104,8 @@ export default function Home() {
     return (
       <ChessGame
         initialGame={mode.initialGame}
+        sessionToken={mode.sessionToken}
+        initialStateToken={mode.stateToken}
         onExit={() => setMode({ kind: "lobby" })}
       />
     );
@@ -60,6 +116,7 @@ export default function Home() {
       <BotGame
         initialLevel={mode.level}
         initialColor={mode.color}
+        restored={mode.restored}
         onExit={() => setMode({ kind: "lobby" })}
       />
     );
@@ -68,7 +125,14 @@ export default function Home() {
   return (
     <Lobby
       onStartBot={(level, color) => setMode({ kind: "bot", level, color })}
-      onEnterRoom={(game) => setMode({ kind: "online", initialGame: game })}
+      onEnterRoom={(game, sessionToken, stateToken) =>
+        setMode({
+          kind: "online",
+          initialGame: game,
+          sessionToken,
+          stateToken,
+        })
+      }
     />
   );
 }

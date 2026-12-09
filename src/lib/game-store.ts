@@ -11,7 +11,8 @@ import type {
 } from "./types";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
-const ROOM_TTL_MS = 1000 * 60 * 60 * 12;
+const ROOM_TTL_SECONDS = 60 * 60 * 12;
+const ROOM_TTL_MS = ROOM_TTL_SECONDS * 1000;
 const STORE_FILE = path.join(os.tmpdir(), "chess-rooms-v1.json");
 
 type StoreHolder = {
@@ -22,6 +23,40 @@ type StoreHolder = {
 type ChessGlobal = typeof globalThis & {
   __chessRoomsHolder?: StoreHolder;
 };
+
+type RedisConfig = {
+  url: string;
+  token: string;
+};
+
+function getRedisConfig(): RedisConfig | null {
+  const url =
+    process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const token =
+    process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  if (url && token) {
+    return { url: url.replace(/\/$/, ""), token };
+  }
+  return null;
+}
+
+async function redisCommand<T>(
+  cfg: RedisConfig,
+  command: Array<string | number>,
+): Promise<T | null> {
+  const response = await fetch(cfg.url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${cfg.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(command),
+    cache: "no-store",
+  });
+  if (!response.ok) return null;
+  const data = (await response.json()) as { result?: T };
+  return data.result ?? null;
+}
 
 function getHolder(): StoreHolder {
   const g = globalThis as ChessGlobal;
@@ -36,6 +71,10 @@ function getHolder(): StoreHolder {
 
 function normalizeKey(code: string): string {
   return code.trim().toLowerCase();
+}
+
+function redisKey(key: string): string {
+  return `chess:room:${key}`;
 }
 
 function validateCode(rawCode: string): { key: string; display: string } {
@@ -57,9 +96,11 @@ function syncFromDisk(holder: StoreHolder) {
     const raw = fs.readFileSync(STORE_FILE, "utf8");
     if (!raw.trim()) return;
     const parsed = JSON.parse(raw) as Record<string, RoomState>;
-    holder.rooms.clear();
     for (const [k, v] of Object.entries(parsed)) {
-      holder.rooms.set(k, v);
+      const existing = holder.rooms.get(k);
+      if (!existing || v.version > existing.version) {
+        holder.rooms.set(k, v);
+      }
     }
     holder.lastLoadedMtime = stat.mtimeMs;
   } catch {
@@ -83,7 +124,7 @@ function persistToDisk(holder: StoreHolder) {
       try {
         fs.unlinkSync(tmpFile);
       } catch {
-        // ignore cleanup failure
+        // ignore cleanup error
       }
     }
     const stat = fs.statSync(STORE_FILE);
@@ -105,13 +146,56 @@ function cleanupExpired(holder: StoreHolder): boolean {
   return removed;
 }
 
-function loadRooms(): StoreHolder {
+async function readRoom(key: string): Promise<RoomState | null> {
+  const redis = getRedisConfig();
+  if (redis) {
+    const raw = await redisCommand<string>(redis, ["GET", redisKey(key)]);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as RoomState;
+    } catch {
+      return null;
+    }
+  }
+
   const holder = getHolder();
   syncFromDisk(holder);
   if (cleanupExpired(holder)) {
     persistToDisk(holder);
   }
-  return holder;
+  return holder.rooms.get(key) ?? null;
+}
+
+async function writeRoom(key: string, room: RoomState): Promise<void> {
+  const redis = getRedisConfig();
+  if (redis) {
+    await redisCommand(redis, [
+      "SET",
+      redisKey(key),
+      JSON.stringify(room),
+      "EX",
+      ROOM_TTL_SECONDS,
+    ]);
+    return;
+  }
+
+  const holder = getHolder();
+  syncFromDisk(holder);
+  holder.rooms.set(key, room);
+  persistToDisk(holder);
+}
+
+async function deleteRoom(key: string): Promise<void> {
+  const redis = getRedisConfig();
+  if (redis) {
+    await redisCommand(redis, ["DEL", redisKey(key)]);
+    return;
+  }
+
+  const holder = getHolder();
+  syncFromDisk(holder);
+  holder.rooms.delete(key);
+  persistToDisk(holder);
 }
 
 function deriveStatus(chess: Chess): {
@@ -137,7 +221,10 @@ function deriveStatus(chess: Chess): {
   return { status: "playing", winner: null };
 }
 
-function toPublic(state: RoomState, playerId: string): PublicGameState {
+export function toPublicGame(
+  state: RoomState,
+  playerId: string,
+): PublicGameState {
   const chess = new Chess(state.fen);
   let yourColor: PlayerColor | null = null;
   if (state.whitePlayerId === playerId) yourColor = "w";
@@ -152,11 +239,31 @@ function toPublic(state: RoomState, playerId: string): PublicGameState {
   };
 }
 
-export function createRoom(rawCode: string, playerId: string): PublicGameState {
-  const { key, display } = validateCode(rawCode);
-  const holder = loadRooms();
+export async function restoreRoomIfNewer(
+  candidate: RoomState | null,
+  expectedCode?: string,
+): Promise<RoomState | null> {
+  if (!candidate) return null;
+  const key = normalizeKey(candidate.code);
+  if (expectedCode && normalizeKey(expectedCode) !== key) {
+    return null;
+  }
+  const existing = await readRoom(key);
+  if (!existing || candidate.version > existing.version) {
+    await writeRoom(key, candidate);
+    return candidate;
+  }
+  return existing;
+}
 
-  if (holder.rooms.has(key)) {
+export async function createRoom(
+  rawCode: string,
+  playerId: string,
+): Promise<{ room: RoomState; game: PublicGameState }> {
+  const { key, display } = validateCode(rawCode);
+  const existing = await readRoom(key);
+
+  if (existing) {
     throw new Error("ROOM_ALREADY_EXISTS");
   }
 
@@ -175,22 +282,23 @@ export function createRoom(rawCode: string, playerId: string): PublicGameState {
     version: 1,
   };
 
-  holder.rooms.set(key, room);
-  persistToDisk(holder);
-  return toPublic(room, playerId);
+  await writeRoom(key, room);
+  return { room, game: toPublicGame(room, playerId) };
 }
 
-export function joinRoom(rawCode: string, playerId: string): PublicGameState {
+export async function joinRoom(
+  rawCode: string,
+  playerId: string,
+): Promise<{ room: RoomState; game: PublicGameState }> {
   const { key } = validateCode(rawCode);
-  const holder = loadRooms();
-  const existing = holder.rooms.get(key);
+  const existing = await readRoom(key);
 
   if (!existing) {
     throw new Error("ROOM_NOT_FOUND");
   }
 
   if (existing.whitePlayerId === playerId || existing.blackPlayerId === playerId) {
-    return toPublic(existing, playerId);
+    return { room: existing, game: toPublicGame(existing, playerId) };
   }
 
   const updated: RoomState = { ...existing };
@@ -203,41 +311,46 @@ export function joinRoom(rawCode: string, playerId: string): PublicGameState {
     throw new Error("ROOM_FULL");
   }
 
-  if (updated.whitePlayerId && updated.blackPlayerId && updated.status === "waiting") {
+  if (
+    updated.whitePlayerId &&
+    updated.blackPlayerId &&
+    updated.status === "waiting"
+  ) {
     updated.status = "playing";
   }
 
   updated.updatedAt = Date.now();
   updated.version += 1;
 
-  holder.rooms.set(key, updated);
-  persistToDisk(holder);
-  return toPublic(updated, playerId);
+  await writeRoom(key, updated);
+  return { room: updated, game: toPublicGame(updated, playerId) };
 }
 
-export function getRoomForPlayer(
+export async function getRoomForPlayer(
   rawCode: string,
   playerId: string,
-): PublicGameState {
+  fallback?: RoomState | null,
+): Promise<{ room: RoomState; game: PublicGameState }> {
   const key = normalizeKey(rawCode);
-  const holder = loadRooms();
-  const room = holder.rooms.get(key);
+  await restoreRoomIfNewer(fallback ?? null, rawCode);
+  const room = await readRoom(key);
   if (!room) {
     throw new Error("ROOM_NOT_FOUND");
   }
-  return toPublic(room, playerId);
+  return { room, game: toPublicGame(room, playerId) };
 }
 
-export function makeMove(
+export async function makeMove(
   rawCode: string,
   playerId: string,
   from: string,
   to: string,
   promotion?: "q" | "r" | "b" | "n",
-): PublicGameState {
+  fallback?: RoomState | null,
+): Promise<{ room: RoomState; game: PublicGameState }> {
   const key = normalizeKey(rawCode);
-  const holder = loadRooms();
-  const state = holder.rooms.get(key);
+  await restoreRoomIfNewer(fallback ?? null, rawCode);
+  const state = await readRoom(key);
 
   if (!state) {
     throw new Error("ROOM_NOT_FOUND");
@@ -295,15 +408,18 @@ export function makeMove(
     version: state.version + 1,
   };
 
-  holder.rooms.set(key, next);
-  persistToDisk(holder);
-  return toPublic(next, playerId);
+  await writeRoom(key, next);
+  return { room: next, game: toPublicGame(next, playerId) };
 }
 
-export function resignRoom(rawCode: string, playerId: string): PublicGameState {
+export async function resignRoom(
+  rawCode: string,
+  playerId: string,
+  fallback?: RoomState | null,
+): Promise<{ room: RoomState; game: PublicGameState }> {
   const key = normalizeKey(rawCode);
-  const holder = loadRooms();
-  const state = holder.rooms.get(key);
+  await restoreRoomIfNewer(fallback ?? null, rawCode);
+  const state = await readRoom(key);
 
   if (!state) {
     throw new Error("ROOM_NOT_FOUND");
@@ -328,15 +444,18 @@ export function resignRoom(rawCode: string, playerId: string): PublicGameState {
     version: state.version + 1,
   };
 
-  holder.rooms.set(key, next);
-  persistToDisk(holder);
-  return toPublic(next, playerId);
+  await writeRoom(key, next);
+  return { room: next, game: toPublicGame(next, playerId) };
 }
 
-export function resetRoom(rawCode: string, playerId: string): PublicGameState {
+export async function resetRoom(
+  rawCode: string,
+  playerId: string,
+  fallback?: RoomState | null,
+): Promise<{ room: RoomState; game: PublicGameState }> {
   const key = normalizeKey(rawCode);
-  const holder = loadRooms();
-  const prev = holder.rooms.get(key);
+  await restoreRoomIfNewer(fallback ?? null, rawCode);
+  const prev = await readRoom(key);
 
   if (!prev) {
     throw new Error("ROOM_NOT_FOUND");
@@ -357,15 +476,16 @@ export function resetRoom(rawCode: string, playerId: string): PublicGameState {
     version: prev.version + 1,
   };
 
-  holder.rooms.set(key, next);
-  persistToDisk(holder);
-  return toPublic(next, playerId);
+  await writeRoom(key, next);
+  return { room: next, game: toPublicGame(next, playerId) };
 }
 
-export function leaveRoom(rawCode: string, playerId: string): void {
+export async function leaveRoom(
+  rawCode: string,
+  playerId: string,
+): Promise<void> {
   const key = normalizeKey(rawCode);
-  const holder = loadRooms();
-  const room = holder.rooms.get(key);
+  const room = await readRoom(key);
   if (!room) return;
 
   const next: RoomState = { ...room };
@@ -373,12 +493,10 @@ export function leaveRoom(rawCode: string, playerId: string): void {
   if (next.blackPlayerId === playerId) next.blackPlayerId = null;
 
   if (!next.whitePlayerId && !next.blackPlayerId) {
-    holder.rooms.delete(key);
+    await deleteRoom(key);
   } else {
     next.updatedAt = Date.now();
     next.version += 1;
-    holder.rooms.set(key, next);
+    await writeRoom(key, next);
   }
-
-  persistToDisk(holder);
 }

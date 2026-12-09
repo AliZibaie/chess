@@ -1,44 +1,99 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Square } from "chess.js";
 import type { PublicGameState } from "@/lib/types";
 import { colorLabel, getStatusText } from "@/lib/status-text";
+import { clearOnlineSession, saveOnlineSession } from "@/lib/client-session";
 import { InteractiveBoard } from "./InteractiveBoard";
 
 type Props = {
-  initialGame?: PublicGameState | null;
+  initialGame: PublicGameState;
+  sessionToken: string;
+  initialStateToken: string;
   onExit: () => void;
 };
 
-export function ChessGame({ initialGame = null, onExit }: Props) {
-  const [game, setGame] = useState<PublicGameState | null>(initialGame);
+export function ChessGame({
+  initialGame,
+  sessionToken,
+  initialStateToken,
+  onExit,
+}: Props) {
+  const [game, setGame] = useState<PublicGameState>(initialGame);
   const [error, setError] = useState("");
+  const [reconnecting, setReconnecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const stateTokenRef = useRef<string>(initialStateToken);
+  const inFlightRef = useRef<boolean>(false);
+
+  const authHeaders = useCallback((): Record<string, string> => {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    if (sessionToken) {
+      headers.Authorization = `Bearer ${sessionToken}`;
+    }
+    return headers;
+  }, [sessionToken]);
+
+  const applyServerUpdate = useCallback(
+    (nextGame: PublicGameState, nextStateToken?: string) => {
+      setGame((prev) => {
+        if (nextGame.version >= prev.version || nextGame.fen !== prev.fen) {
+          return nextGame;
+        }
+        return prev;
+      });
+      if (nextStateToken) {
+        stateTokenRef.current = nextStateToken;
+        if (sessionToken) {
+          saveOnlineSession({ sessionToken, stateToken: nextStateToken });
+        }
+      }
+    },
+    [sessionToken],
+  );
+
+  const sync = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
-      const response = await fetch("/api/game");
-      if (response.status === 401 || response.status === 404) {
-        onExit();
+      const response = await fetch("/api/game", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          action: "sync",
+          stateToken: stateTokenRef.current,
+        }),
+      });
+      if (!response.ok) {
+        setReconnecting(true);
         return;
       }
-      if (!response.ok) return;
-      const data = (await response.json()) as PublicGameState;
-      setGame(data);
+      const data = (await response.json()) as {
+        game?: PublicGameState;
+        stateToken?: string;
+      };
+      if (data.game) {
+        applyServerUpdate(data.game, data.stateToken);
+      }
+      setReconnecting(false);
     } catch {
-      return;
+      setReconnecting(true);
+    } finally {
+      inFlightRef.current = false;
     }
-  }, [onExit]);
+  }, [authHeaders, applyServerUpdate]);
 
   useEffect(() => {
-    void refresh();
     const id = window.setInterval(() => {
-      void refresh();
-    }, 900);
+      void sync();
+    }, 1000);
     return () => window.clearInterval(id);
-  }, [refresh]);
+  }, [sync]);
 
   async function postAction(payload: Record<string, unknown>) {
     setBusy(true);
@@ -46,18 +101,26 @@ export function ChessGame({ initialGame = null, onExit }: Props) {
     try {
       const response = await fetch("/api/game", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers: authHeaders(),
+        body: JSON.stringify({
+          ...payload,
+          stateToken: stateTokenRef.current,
+        }),
       });
-      const data = await response.json();
-      if (!response.ok) {
+      const data = (await response.json()) as {
+        error?: string;
+        game?: PublicGameState;
+        stateToken?: string;
+      };
+      if (!response.ok || !data.game) {
         setError(data.error || "خطا در انجام حرکت");
         return null;
       }
-      setGame(data as PublicGameState);
-      return data as PublicGameState;
+      applyServerUpdate(data.game, data.stateToken);
+      setReconnecting(false);
+      return data.game;
     } catch {
-      setError("ارتباط با سرور قطع شد.");
+      setError("ارتباط با سرور موقتاً قطع شد. دوباره تلاش کنید.");
       return null;
     } finally {
       setBusy(false);
@@ -73,12 +136,20 @@ export function ChessGame({ initialGame = null, onExit }: Props) {
   }
 
   async function handleLeave() {
-    await fetch("/api/rooms/leave", { method: "POST" });
+    try {
+      await fetch("/api/game", {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({ action: "leave" }),
+      });
+    } catch {
+      // leave locally even if offline
+    }
+    clearOnlineSession();
     onExit();
   }
 
   async function handleCopyCode() {
-    if (!game) return;
     try {
       await navigator.clipboard.writeText(game.code);
       setCopied(true);
@@ -86,14 +157,6 @@ export function ChessGame({ initialGame = null, onExit }: Props) {
     } catch {
       return;
     }
-  }
-
-  if (!game) {
-    return (
-      <div className="flex min-h-full flex-1 items-center justify-center text-[var(--muted)]">
-        در حال بارگذاری میز شطرنج...
-      </div>
-    );
   }
 
   const statusText = getStatusText(game);
@@ -151,6 +214,10 @@ export function ChessGame({ initialGame = null, onExit }: Props) {
         {error ? (
           <p className="mt-3 text-sm text-[#e8a0a0]" role="alert">
             {error}
+          </p>
+        ) : reconnecting ? (
+          <p className="mt-3 text-xs text-[var(--gold)]">
+            در حال همگام‌سازی مجدد با سرور...
           </p>
         ) : (
           <p className="mt-3 text-xs text-[var(--muted)]">

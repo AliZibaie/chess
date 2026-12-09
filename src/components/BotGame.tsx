@@ -5,11 +5,17 @@ import { Chess, Square } from "chess.js";
 import type { BotLevel, GameStatus, LastMove, PlayerColor } from "@/lib/types";
 import { BOT_LEVELS, chooseBotMove } from "@/lib/chess-bot";
 import { colorLabel } from "@/lib/status-text";
+import {
+  BotSessionData,
+  clearBotSession,
+  saveBotSession,
+} from "@/lib/client-session";
 import { InteractiveBoard } from "./InteractiveBoard";
 
 type Props = {
   initialLevel: BotLevel;
   initialColor: PlayerColor;
+  restored?: BotSessionData | null;
   onExit: () => void;
 };
 
@@ -41,17 +47,38 @@ function computeStatus(chess: Chess): {
   return { status: "playing", winner: null };
 }
 
-export function BotGame({ initialLevel, initialColor, onExit }: Props) {
-  const [level, setLevel] = useState<BotLevel>(initialLevel);
-  const [playerColor, setPlayerColor] = useState<PlayerColor>(initialColor);
-  const [fen, setFen] = useState(START_FEN);
-  const [lastMove, setLastMove] = useState<LastMove | null>(null);
-  const [moveHistory, setMoveHistory] = useState<string[]>([]);
+export function BotGame({
+  initialLevel,
+  initialColor,
+  restored = null,
+  onExit,
+}: Props) {
+  const [level, setLevel] = useState<BotLevel>(restored?.level ?? initialLevel);
+  const [playerColor, setPlayerColor] = useState<PlayerColor>(
+    restored?.playerColor ?? initialColor,
+  );
+  const [fen, setFen] = useState(restored?.fen ?? START_FEN);
+  const [lastMove, setLastMove] = useState<LastMove | null>(
+    restored?.lastMove ?? null,
+  );
+  const [moveHistory, setMoveHistory] = useState<string[]>(
+    restored?.moveHistory ?? [],
+  );
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [resigned, setResigned] = useState(false);
   const [botThinking, setBotThinking] = useState(false);
 
   const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    saveBotSession({
+      level,
+      playerColor,
+      fen,
+      lastMove,
+      moveHistory,
+    });
+  }, [level, playerColor, fen, lastMove, moveHistory]);
 
   const chess = useMemo(() => new Chess(fen), [fen]);
   const derived = useMemo(() => computeStatus(chess), [chess]);
@@ -147,6 +174,12 @@ export function BotGame({ initialLevel, initialColor, onExit }: Props) {
     setSnapshots([]);
     setResigned(false);
     setBotThinking(false);
+  }
+
+  function handleExit() {
+    clearTimer();
+    clearBotSession();
+    onExit();
   }
 
   const levelInfo =
@@ -315,7 +348,7 @@ export function BotGame({ initialLevel, initialColor, onExit }: Props) {
 
           <button
             type="button"
-            onClick={onExit}
+            onClick={handleExit}
             className="border border-[var(--line)] px-4 py-2 text-sm text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
           >
             بازگشت به منوی اصلی
