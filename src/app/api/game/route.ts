@@ -1,33 +1,28 @@
 import { NextResponse } from "next/server";
-import { readSession } from "@/lib/auth";
+import { readRoomSession } from "@/lib/auth";
 import {
-  claimSeat,
-  getGameForPlayer,
+  getRoomForPlayer,
   makeMove,
-  resetGame,
-  resign,
+  resetRoom,
+  resignRoom,
 } from "@/lib/game-store";
 
-async function withAuth() {
-  const session = await readSession();
-  if (!session) {
-    return null;
-  }
-  return session;
-}
-
 export async function GET() {
-  const session = await withAuth();
+  const session = await readRoomSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const state = claimSeat(session.playerId);
-  return NextResponse.json(state);
+  try {
+    const state = getRoomForPlayer(session.roomCode, session.playerId);
+    return NextResponse.json(state);
+  } catch {
+    return NextResponse.json({ error: "اتاق بسته شده است." }, { status: 404 });
+  }
 }
 
 export async function POST(request: Request) {
-  const session = await withAuth();
+  const session = await readRoomSession();
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -49,6 +44,7 @@ export async function POST(request: Request) {
           );
         }
         const state = makeMove(
+          session.roomCode,
           session.playerId,
           body.from,
           body.to,
@@ -57,20 +53,23 @@ export async function POST(request: Request) {
         return NextResponse.json(state);
       }
       case "resign":
-        return NextResponse.json(resign(session.playerId));
+        return NextResponse.json(resignRoom(session.roomCode, session.playerId));
       case "reset":
-        return NextResponse.json(resetGame(session.playerId));
+        return NextResponse.json(resetRoom(session.roomCode, session.playerId));
       case "sync":
-        return NextResponse.json(getGameForPlayer(session.playerId));
+        return NextResponse.json(
+          getRoomForPlayer(session.roomCode, session.playerId),
+        );
       default:
         return NextResponse.json({ error: "اکشن نامعتبر" }, { status: 400 });
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "ERROR";
     const map: Record<string, { status: number; error: string }> = {
+      ROOM_NOT_FOUND: { status: 404, error: "اتاق دیگر وجود ندارد." },
       WAITING_FOR_OPPONENT: {
         status: 409,
-        error: "منتظر حریف باشید.",
+        error: "منتظر ورود حریف باشید.",
       },
       GAME_OVER: { status: 409, error: "بازی تمام شده است." },
       SPECTATOR: { status: 403, error: "شما بازیکن این میز نیستید." },

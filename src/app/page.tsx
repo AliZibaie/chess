@@ -1,28 +1,44 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import type { BotLevel, PlayerColor, PublicGameState } from "@/lib/types";
+import { Lobby } from "@/components/Lobby";
 import { ChessGame } from "@/components/ChessGame";
-import { PasswordGate } from "@/components/PasswordGate";
+import { BotGame } from "@/components/BotGame";
 
-type AuthState = "loading" | "guest" | "authed";
+type Mode =
+  | { kind: "loading" }
+  | { kind: "lobby" }
+  | { kind: "online"; initialGame: PublicGameState | null }
+  | { kind: "bot"; level: BotLevel; color: PlayerColor };
 
 export default function Home() {
-  const [auth, setAuth] = useState<AuthState>("loading");
+  const [mode, setMode] = useState<Mode>({ kind: "loading" });
 
-  const checkSession = useCallback(async () => {
+  const checkExistingRoom = useCallback(async () => {
     try {
-      const response = await fetch("/api/auth/session");
-      setAuth(response.ok ? "authed" : "guest");
+      const response = await fetch("/api/rooms/session");
+      if (response.ok) {
+        const data = (await response.json()) as {
+          active?: boolean;
+          game?: PublicGameState;
+        };
+        if (data.active && data.game) {
+          setMode({ kind: "online", initialGame: data.game });
+          return;
+        }
+      }
     } catch {
-      setAuth("guest");
+      // ignore network check failure and show lobby
     }
+    setMode({ kind: "lobby" });
   }, []);
 
   useEffect(() => {
-    void checkSession();
-  }, [checkSession]);
+    void checkExistingRoom();
+  }, [checkExistingRoom]);
 
-  if (auth === "loading") {
+  if (mode.kind === "loading") {
     return (
       <div className="flex min-h-full flex-1 items-center justify-center text-[var(--muted)]">
         در حال آماده‌سازی...
@@ -30,9 +46,29 @@ export default function Home() {
     );
   }
 
-  if (auth === "guest") {
-    return <PasswordGate onSuccess={() => setAuth("authed")} />;
+  if (mode.kind === "online") {
+    return (
+      <ChessGame
+        initialGame={mode.initialGame}
+        onExit={() => setMode({ kind: "lobby" })}
+      />
+    );
   }
 
-  return <ChessGame onLogout={() => setAuth("guest")} />;
+  if (mode.kind === "bot") {
+    return (
+      <BotGame
+        initialLevel={mode.level}
+        initialColor={mode.color}
+        onExit={() => setMode({ kind: "lobby" })}
+      />
+    );
+  }
+
+  return (
+    <Lobby
+      onStartBot={(level, color) => setMode({ kind: "bot", level, color })}
+      onEnterRoom={(game) => setMode({ kind: "online", initialGame: game })}
+    />
+  );
 }

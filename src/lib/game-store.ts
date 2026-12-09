@@ -1,50 +1,117 @@
+import fs from "fs";
+import os from "os";
+import path from "path";
 import { Chess } from "chess.js";
 import type {
-  GameState,
   GameStatus,
   LastMove,
   PlayerColor,
   PublicGameState,
+  RoomState,
 } from "./types";
 
 const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+const ROOM_TTL_MS = 1000 * 60 * 60 * 12;
+const STORE_FILE = path.join(os.tmpdir(), "chess-rooms-v1.json");
 
-type ChessGlobal = typeof globalThis & {
-  __chessGameStore?: GameState;
+type StoreHolder = {
+  rooms: Map<string, RoomState>;
+  lastLoadedMtime: number;
 };
 
-function chessGlobal(): ChessGlobal {
-  return globalThis as ChessGlobal;
-}
+type ChessGlobal = typeof globalThis & {
+  __chessRoomsHolder?: StoreHolder;
+};
 
-function createInitialState(): GameState {
-  return {
-    fen: START_FEN,
-    whitePlayerId: null,
-    blackPlayerId: null,
-    status: "waiting",
-    winner: null,
-    lastMove: null,
-    moveHistory: [],
-    updatedAt: Date.now(),
-    version: 1,
-  };
-}
-
-function getStore(): GameState {
-  const g = chessGlobal();
-  if (!g.__chessGameStore) {
-    g.__chessGameStore = createInitialState();
+function getHolder(): StoreHolder {
+  const g = globalThis as ChessGlobal;
+  if (!g.__chessRoomsHolder) {
+    g.__chessRoomsHolder = {
+      rooms: new Map<string, RoomState>(),
+      lastLoadedMtime: 0,
+    };
   }
-  return g.__chessGameStore;
+  return g.__chessRoomsHolder;
 }
 
-function saveStore(state: GameState) {
-  chessGlobal().__chessGameStore = {
-    ...state,
-    updatedAt: Date.now(),
-    version: state.version + 1,
-  };
+function normalizeKey(code: string): string {
+  return code.trim().toLowerCase();
+}
+
+function validateCode(rawCode: string): { key: string; display: string } {
+  const display = rawCode.trim();
+  if (display.length < 2) {
+    throw new Error("CODE_TOO_SHORT");
+  }
+  if (display.length > 40) {
+    throw new Error("CODE_TOO_LONG");
+  }
+  return { key: normalizeKey(display), display };
+}
+
+function syncFromDisk(holder: StoreHolder) {
+  try {
+    if (!fs.existsSync(STORE_FILE)) return;
+    const stat = fs.statSync(STORE_FILE);
+    if (stat.mtimeMs <= holder.lastLoadedMtime) return;
+    const raw = fs.readFileSync(STORE_FILE, "utf8");
+    if (!raw.trim()) return;
+    const parsed = JSON.parse(raw) as Record<string, RoomState>;
+    holder.rooms.clear();
+    for (const [k, v] of Object.entries(parsed)) {
+      holder.rooms.set(k, v);
+    }
+    holder.lastLoadedMtime = stat.mtimeMs;
+  } catch {
+    return;
+  }
+}
+
+function persistToDisk(holder: StoreHolder) {
+  try {
+    const obj: Record<string, RoomState> = {};
+    for (const [k, v] of holder.rooms.entries()) {
+      obj[k] = v;
+    }
+    const payload = JSON.stringify(obj);
+    const tmpFile = `${STORE_FILE}.${process.pid}.${Date.now()}.tmp`;
+    fs.writeFileSync(tmpFile, payload, "utf8");
+    try {
+      fs.renameSync(tmpFile, STORE_FILE);
+    } catch {
+      fs.writeFileSync(STORE_FILE, payload, "utf8");
+      try {
+        fs.unlinkSync(tmpFile);
+      } catch {
+        // ignore cleanup failure
+      }
+    }
+    const stat = fs.statSync(STORE_FILE);
+    holder.lastLoadedMtime = stat.mtimeMs;
+  } catch {
+    return;
+  }
+}
+
+function cleanupExpired(holder: StoreHolder): boolean {
+  const now = Date.now();
+  let removed = false;
+  for (const [key, room] of holder.rooms.entries()) {
+    if (now - room.updatedAt > ROOM_TTL_MS) {
+      holder.rooms.delete(key);
+      removed = true;
+    }
+  }
+  return removed;
+}
+
+function loadRooms(): StoreHolder {
+  const holder = getHolder();
+  syncFromDisk(holder);
+  if (cleanupExpired(holder)) {
+    persistToDisk(holder);
+  }
+  return holder;
 }
 
 function deriveStatus(chess: Chess): {
@@ -70,7 +137,7 @@ function deriveStatus(chess: Chess): {
   return { status: "playing", winner: null };
 }
 
-function toPublic(state: GameState, playerId: string): PublicGameState {
+function toPublic(state: RoomState, playerId: string): PublicGameState {
   const chess = new Chess(state.fen);
   let yourColor: PlayerColor | null = null;
   if (state.whitePlayerId === playerId) yourColor = "w";
@@ -85,38 +152,96 @@ function toPublic(state: GameState, playerId: string): PublicGameState {
   };
 }
 
-export function getGameForPlayer(playerId: string): PublicGameState {
-  return toPublic(getStore(), playerId);
+export function createRoom(rawCode: string, playerId: string): PublicGameState {
+  const { key, display } = validateCode(rawCode);
+  const holder = loadRooms();
+
+  if (holder.rooms.has(key)) {
+    throw new Error("ROOM_ALREADY_EXISTS");
+  }
+
+  const now = Date.now();
+  const room: RoomState = {
+    code: display,
+    fen: START_FEN,
+    whitePlayerId: playerId,
+    blackPlayerId: null,
+    status: "waiting",
+    winner: null,
+    lastMove: null,
+    moveHistory: [],
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+  };
+
+  holder.rooms.set(key, room);
+  persistToDisk(holder);
+  return toPublic(room, playerId);
 }
 
-export function claimSeat(playerId: string): PublicGameState {
-  const state = { ...getStore() };
+export function joinRoom(rawCode: string, playerId: string): PublicGameState {
+  const { key } = validateCode(rawCode);
+  const holder = loadRooms();
+  const existing = holder.rooms.get(key);
 
-  if (state.whitePlayerId === playerId || state.blackPlayerId === playerId) {
-    return toPublic(state, playerId);
+  if (!existing) {
+    throw new Error("ROOM_NOT_FOUND");
   }
 
-  if (!state.whitePlayerId) {
-    state.whitePlayerId = playerId;
-  } else if (!state.blackPlayerId) {
-    state.blackPlayerId = playerId;
+  if (existing.whitePlayerId === playerId || existing.blackPlayerId === playerId) {
+    return toPublic(existing, playerId);
   }
 
-  if (state.whitePlayerId && state.blackPlayerId && state.status === "waiting") {
-    state.status = "playing";
+  const updated: RoomState = { ...existing };
+
+  if (!updated.whitePlayerId) {
+    updated.whitePlayerId = playerId;
+  } else if (!updated.blackPlayerId) {
+    updated.blackPlayerId = playerId;
+  } else {
+    throw new Error("ROOM_FULL");
   }
 
-  saveStore(state);
-  return toPublic(getStore(), playerId);
+  if (updated.whitePlayerId && updated.blackPlayerId && updated.status === "waiting") {
+    updated.status = "playing";
+  }
+
+  updated.updatedAt = Date.now();
+  updated.version += 1;
+
+  holder.rooms.set(key, updated);
+  persistToDisk(holder);
+  return toPublic(updated, playerId);
+}
+
+export function getRoomForPlayer(
+  rawCode: string,
+  playerId: string,
+): PublicGameState {
+  const key = normalizeKey(rawCode);
+  const holder = loadRooms();
+  const room = holder.rooms.get(key);
+  if (!room) {
+    throw new Error("ROOM_NOT_FOUND");
+  }
+  return toPublic(room, playerId);
 }
 
 export function makeMove(
+  rawCode: string,
   playerId: string,
   from: string,
   to: string,
   promotion?: "q" | "r" | "b" | "n",
 ): PublicGameState {
-  const state = { ...getStore() };
+  const key = normalizeKey(rawCode);
+  const holder = loadRooms();
+  const state = holder.rooms.get(key);
+
+  if (!state) {
+    throw new Error("ROOM_NOT_FOUND");
+  }
 
   if (!state.whitePlayerId || !state.blackPlayerId) {
     throw new Error("WAITING_FOR_OPPONENT");
@@ -159,20 +284,31 @@ export function makeMove(
     san: result.san,
   };
 
-  saveStore({
+  const next: RoomState = {
     ...state,
     fen: chess.fen(),
     status: derived.status,
     winner: derived.winner,
     lastMove,
     moveHistory: [...state.moveHistory, result.san],
-  });
+    updatedAt: Date.now(),
+    version: state.version + 1,
+  };
 
-  return toPublic(getStore(), playerId);
+  holder.rooms.set(key, next);
+  persistToDisk(holder);
+  return toPublic(next, playerId);
 }
 
-export function resign(playerId: string): PublicGameState {
-  const state = { ...getStore() };
+export function resignRoom(rawCode: string, playerId: string): PublicGameState {
+  const key = normalizeKey(rawCode);
+  const holder = loadRooms();
+  const state = holder.rooms.get(key);
+
+  if (!state) {
+    throw new Error("ROOM_NOT_FOUND");
+  }
+
   const playerColor: PlayerColor | null =
     state.whitePlayerId === playerId
       ? "w"
@@ -184,28 +320,65 @@ export function resign(playerId: string): PublicGameState {
     throw new Error("CANNOT_RESIGN");
   }
 
-  saveStore({
+  const next: RoomState = {
     ...state,
     status: "resign",
     winner: playerColor === "w" ? "b" : "w",
-  });
+    updatedAt: Date.now(),
+    version: state.version + 1,
+  };
 
-  return toPublic(getStore(), playerId);
+  holder.rooms.set(key, next);
+  persistToDisk(holder);
+  return toPublic(next, playerId);
 }
 
-export function resetGame(playerId: string): PublicGameState {
-  const prev = getStore();
+export function resetRoom(rawCode: string, playerId: string): PublicGameState {
+  const key = normalizeKey(rawCode);
+  const holder = loadRooms();
+  const prev = holder.rooms.get(key);
+
+  if (!prev) {
+    throw new Error("ROOM_NOT_FOUND");
+  }
+
   if (prev.whitePlayerId !== playerId && prev.blackPlayerId !== playerId) {
     throw new Error("FORBIDDEN");
   }
 
-  saveStore({
-    ...createInitialState(),
-    whitePlayerId: prev.whitePlayerId,
-    blackPlayerId: prev.blackPlayerId,
-    status:
-      prev.whitePlayerId && prev.blackPlayerId ? "playing" : "waiting",
-  });
+  const next: RoomState = {
+    ...prev,
+    fen: START_FEN,
+    status: prev.whitePlayerId && prev.blackPlayerId ? "playing" : "waiting",
+    winner: null,
+    lastMove: null,
+    moveHistory: [],
+    updatedAt: Date.now(),
+    version: prev.version + 1,
+  };
 
-  return toPublic(getStore(), playerId);
+  holder.rooms.set(key, next);
+  persistToDisk(holder);
+  return toPublic(next, playerId);
+}
+
+export function leaveRoom(rawCode: string, playerId: string): void {
+  const key = normalizeKey(rawCode);
+  const holder = loadRooms();
+  const room = holder.rooms.get(key);
+  if (!room) return;
+
+  const next: RoomState = { ...room };
+  if (next.whitePlayerId === playerId) next.whitePlayerId = null;
+  if (next.blackPlayerId === playerId) next.blackPlayerId = null;
+
+  if (!next.whitePlayerId && !next.blackPlayerId) {
+    holder.rooms.delete(key);
+  } else {
+    next.updatedAt = Date.now();
+    next.version += 1;
+    holder.rooms.set(key, next);
+  }
+
+  persistToDisk(holder);
 }

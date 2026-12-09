@@ -1,48 +1,36 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Chess, Square } from "chess.js";
+import { useCallback, useEffect, useState } from "react";
+import type { Square } from "chess.js";
 import type { PublicGameState } from "@/lib/types";
 import { colorLabel, getStatusText } from "@/lib/status-text";
-import { PromotionDialog } from "./PromotionDialog";
-
-const Chessboard = dynamic(
-  () => import("react-chessboard").then((mod) => mod.Chessboard),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="aspect-square w-full animate-pulse bg-[rgba(255,255,255,0.04)]" />
-    ),
-  },
-);
-
-type PendingPromotion = {
-  from: Square;
-  to: Square;
-};
+import { InteractiveBoard } from "./InteractiveBoard";
 
 type Props = {
-  onLogout: () => void;
+  initialGame?: PublicGameState | null;
+  onExit: () => void;
 };
 
-export function ChessGame({ onLogout }: Props) {
-  const [game, setGame] = useState<PublicGameState | null>(null);
+export function ChessGame({ initialGame = null, onExit }: Props) {
+  const [game, setGame] = useState<PublicGameState | null>(initialGame);
   const [error, setError] = useState("");
-  const [pendingPromotion, setPendingPromotion] =
-    useState<PendingPromotion | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const refresh = useCallback(async () => {
-    const response = await fetch("/api/game");
-    if (response.status === 401) {
-      onLogout();
+    try {
+      const response = await fetch("/api/game");
+      if (response.status === 401 || response.status === 404) {
+        onExit();
+        return;
+      }
+      if (!response.ok) return;
+      const data = (await response.json()) as PublicGameState;
+      setGame(data);
+    } catch {
       return;
     }
-    if (!response.ok) return;
-    const data = (await response.json()) as PublicGameState;
-    setGame(data);
-  }, [onLogout]);
+  }, [onExit]);
 
   useEffect(() => {
     void refresh();
@@ -51,19 +39,6 @@ export function ChessGame({ onLogout }: Props) {
     }, 900);
     return () => window.clearInterval(id);
   }, [refresh]);
-
-  const localChess = useMemo(() => {
-    if (!game) return null;
-    return new Chess(game.fen);
-  }, [game]);
-
-  const optionSquares = useMemo(() => {
-    if (!game?.lastMove) return {};
-    return {
-      [game.lastMove.from]: { background: "rgba(212, 175, 106, 0.35)" },
-      [game.lastMove.to]: { background: "rgba(212, 175, 106, 0.5)" },
-    };
-  }, [game]);
 
   async function postAction(payload: Record<string, unknown>) {
     setBusy(true);
@@ -89,64 +64,28 @@ export function ChessGame({ onLogout }: Props) {
     }
   }
 
-  function isPromotionMove(from: Square, to: Square): boolean {
-    if (!localChess) return false;
-    const piece = localChess.get(from);
-    if (!piece || piece.type !== "p") return false;
-    const rank = to[1];
-    return (
-      (piece.color === "w" && rank === "8") ||
-      (piece.color === "b" && rank === "1")
-    );
+  async function handleMove(
+    from: Square,
+    to: Square,
+    promotion?: "q" | "r" | "b" | "n",
+  ) {
+    await postAction({ action: "move", from, to, promotion });
   }
 
-  function canMove(): boolean {
-    if (!game || busy) return false;
-    if (!game.playersReady || game.status !== "playing") return false;
-    return game.yourColor === game.turn;
+  async function handleLeave() {
+    await fetch("/api/rooms/leave", { method: "POST" });
+    onExit();
   }
 
-  function onPieceDrop({
-    sourceSquare,
-    targetSquare,
-  }: {
-    sourceSquare: string;
-    targetSquare: string | null;
-  }): boolean {
-    if (!targetSquare || !canMove() || !localChess) return false;
-
-    const from = sourceSquare as Square;
-    const to = targetSquare as Square;
-    const test = new Chess(localChess.fen());
-    const legal = test
-      .moves({ verbose: true })
-      .some((move) => move.from === from && move.to === to);
-
-    if (!legal) return false;
-
-    if (isPromotionMove(from, to)) {
-      setPendingPromotion({ from, to });
-      return false;
+  async function handleCopyCode() {
+    if (!game) return;
+    try {
+      await navigator.clipboard.writeText(game.code);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      return;
     }
-
-    void postAction({ action: "move", from, to });
-    return true;
-  }
-
-  async function handlePromotion(piece: "q" | "r" | "b" | "n") {
-    if (!pendingPromotion) return;
-    await postAction({
-      action: "move",
-      from: pendingPromotion.from,
-      to: pendingPromotion.to,
-      promotion: piece,
-    });
-    setPendingPromotion(null);
-  }
-
-  async function handleLogout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    onLogout();
   }
 
   if (!game) {
@@ -159,6 +98,12 @@ export function ChessGame({ onLogout }: Props) {
 
   const statusText = getStatusText(game);
   const orientation = game.yourColor === "b" ? "black" : "white";
+  const canMove =
+    !busy &&
+    game.playersReady &&
+    game.status === "playing" &&
+    game.yourColor === game.turn;
+
   const pairs = [];
   for (let i = 0; i < game.moveHistory.length; i += 2) {
     pairs.push({
@@ -179,7 +124,7 @@ export function ChessGame({ onLogout }: Props) {
               شطرنج
             </h1>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              رنگ شما: {colorLabel(game.yourColor)}
+              آنلاین — رنگ شما: {colorLabel(game.yourColor)}
             </p>
           </div>
           <p
@@ -193,36 +138,47 @@ export function ChessGame({ onLogout }: Props) {
           </p>
         </div>
 
-        <div className="overflow-hidden border border-[var(--line)] bg-[rgba(10,16,12,0.65)] p-2 shadow-[0_30px_80px_rgba(0,0,0,0.4)] sm:p-3">
-          <Chessboard
-            options={{
-              position: game.fen,
-              boardOrientation: orientation,
-              onPieceDrop,
-              allowDragging: canMove(),
-              animationDurationInMs: 180,
-              boardStyle: {
-                borderRadius: "2px",
-                boxShadow: "inset 0 0 0 1px rgba(212,175,106,0.2)",
-              },
-              lightSquareStyle: { backgroundColor: "#e8d5b0" },
-              darkSquareStyle: { backgroundColor: "#4a6b4f" },
-              squareStyles: optionSquares,
-            }}
-          />
-        </div>
+        <InteractiveBoard
+          fen={game.fen}
+          orientation={orientation}
+          playerColor={game.yourColor}
+          canMove={canMove}
+          lastMove={game.lastMove}
+          inCheck={game.inCheck}
+          onMove={handleMove}
+        />
 
         {error ? (
           <p className="mt-3 text-sm text-[#e8a0a0]" role="alert">
             {error}
           </p>
-        ) : null}
+        ) : (
+          <p className="mt-3 text-xs text-[var(--muted)]">
+            روی هر مهره کلیک کنید تا مسیرهای مجاز نمایش داده شود، یا مهره را
+            بکشید و رها کنید.
+          </p>
+        )}
       </section>
 
-      <aside className="w-full flex-1 border border-[var(--line)] bg-[rgba(18,28,22,0.72)] p-5 backdrop-blur-sm lg:max-w-sm lg:sticky lg:top-8">
-        <h2 className="font-[family-name:var(--font-display)] text-xl text-[var(--gold)]">
-          اطلاعات بازی
-        </h2>
+      <aside className="w-full flex-1 border border-[var(--line)] bg-[rgba(18,28,22,0.72)] p-5 backdrop-blur-sm lg:sticky lg:top-8 lg:max-w-sm">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] pb-4">
+          <div>
+            <p className="text-xs text-[var(--muted)]">رمز اتاق</p>
+            <p
+              dir="ltr"
+              className="mt-0.5 font-mono text-lg tracking-wider text-[var(--gold)]"
+            >
+              {game.code}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleCopyCode()}
+            className="border border-[var(--line)] px-3 py-1.5 text-xs text-[var(--cream)] transition hover:border-[var(--gold)]"
+          >
+            {copied ? "کپی شد" : "کپی رمز"}
+          </button>
+        </div>
 
         <dl className="mt-4 space-y-3 text-sm">
           <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
@@ -231,22 +187,25 @@ export function ChessGame({ onLogout }: Props) {
           </div>
           <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
             <dt className="text-[var(--muted)]">بازیکن سفید</dt>
-            <dd>{game.whitePlayerId ? "حاضر" : "خالی"}</dd>
+            <dd>{game.whitePlayerId ? "حاضر" : "در انتظار..."}</dd>
           </div>
           <div className="flex justify-between gap-3 border-b border-[var(--line)] pb-2">
             <dt className="text-[var(--muted)]">بازیکن سیاه</dt>
-            <dd>{game.blackPlayerId ? "حاضر" : "خالی"}</dd>
+            <dd>{game.blackPlayerId ? "حاضر" : "در انتظار..."}</dd>
           </div>
         </dl>
 
-        <div className="mt-6">
-          <h3 className="mb-3 text-sm text-[var(--muted)]">تاریخچه حرکات</h3>
-          <div className="max-h-64 overflow-y-auto border border-[var(--line)] bg-[rgba(0,0,0,0.2)] p-3 font-mono text-sm leading-7">
+        <div className="mt-5">
+          <h3 className="mb-2 text-sm text-[var(--muted)]">تاریخچه حرکات</h3>
+          <div className="max-h-56 overflow-y-auto border border-[var(--line)] bg-[rgba(0,0,0,0.2)] p-3 font-mono text-sm leading-7">
             {pairs.length === 0 ? (
               <p className="text-[var(--muted)]">هنوز حرکتی ثبت نشده است.</p>
             ) : (
               pairs.map((pair) => (
-                <div key={pair.n} className="grid grid-cols-[2rem_1fr_1fr] gap-2">
+                <div
+                  key={pair.n}
+                  className="grid grid-cols-[2rem_1fr_1fr] gap-2"
+                >
                   <span className="text-[var(--muted)]">{pair.n}.</span>
                   <span>{pair.white}</span>
                   <span>{pair.black || ""}</span>
@@ -256,13 +215,13 @@ export function ChessGame({ onLogout }: Props) {
           </div>
         </div>
 
-        <div className="mt-6 flex flex-col gap-3">
+        <div className="mt-5 flex flex-col gap-2.5">
           {game.yourColor && game.status === "playing" ? (
             <button
               type="button"
               disabled={busy}
               onClick={() => void postAction({ action: "resign" })}
-              className="border border-[var(--line)] px-4 py-2.5 text-sm transition hover:border-[#e8a0a0] hover:text-[#e8a0a0] disabled:opacity-50"
+              className="border border-[var(--line)] px-4 py-2 text-sm transition hover:border-[#e8a0a0] hover:text-[#e8a0a0] disabled:opacity-50"
             >
               تسلیم
             </button>
@@ -281,26 +240,18 @@ export function ChessGame({ onLogout }: Props) {
 
           <button
             type="button"
-            onClick={() => void handleLogout()}
-            className="border border-[var(--line)] px-4 py-2.5 text-sm text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
+            onClick={() => void handleLeave()}
+            className="border border-[var(--line)] px-4 py-2 text-sm text-[var(--muted)] transition hover:border-[var(--gold)] hover:text-[var(--cream)]"
           >
-            خروج
+            خروج از اتاق
           </button>
         </div>
 
-        <p className="mt-6 text-xs leading-6 text-[var(--muted)]">
-          قواعد کامل شطرنج کلاسیک فعال است: قلعه، آن‌پاسان، ترفیع، کیش، مات، پات
-          و تساوی.
+        <p className="mt-5 text-xs leading-6 text-[var(--muted)]">
+          رمز اتاق را برای حریف بفرستید تا در بخش «ورود به اتاق» آن را وارد کند
+          و بازی شروع شود.
         </p>
       </aside>
-
-      {pendingPromotion ? (
-        <PromotionDialog
-          color={game.yourColor === "b" ? "b" : "w"}
-          onSelect={(piece) => void handlePromotion(piece)}
-          onCancel={() => setPendingPromotion(null)}
-        />
-      ) : null}
     </div>
   );
 }

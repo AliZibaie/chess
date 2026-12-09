@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE } from "@/lib/auth";
+import { SESSION_COOKIE, readRoomSession } from "@/lib/auth";
+import { leaveRoom } from "@/lib/game-store";
 
 export async function POST() {
+  const session = await readRoomSession();
+  if (session) {
+    leaveRoom(session.roomCode, session.playerId);
+  }
+
   const response = NextResponse.json({ ok: true });
   response.cookies.set(SESSION_COOKIE, "", {
     httpOnly: true,
